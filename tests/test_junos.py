@@ -469,6 +469,55 @@ ge-0/0/0
              "</lldp-neighbor-information>")
         self.assertEqual(junos.neighbours(reply(n), ["xe-0/0/1"])[0]["port_id"], "Camera")
 
+    # The brief list as two EX2300-C-12P on 18.2R3 and 20.4R3 gave it: no port ID for a neighbour that also sends a
+    # port description. Their answer for one interface has both, and the interface's SNMP index as the local port ID.
+    BRIEF = ("<lldp-neighbors-information junos:style='brief'><lldp-neighbor-information><lldp-local-port-id>xe-0/1/1"
+             "</lldp-local-port-id><lldp-remote-chassis-id>02:00:00:00:00:cc</lldp-remote-chassis-id>"
+             "<lldp-remote-port-description>Uplink</lldp-remote-port-description></lldp-neighbor-information>"
+             "<lldp-neighbor-information><lldp-local-port-id>ge-0/0/5</lldp-local-port-id><lldp-remote-chassis-id>"
+             "02:00:00:00:00:dd</lldp-remote-chassis-id><lldp-remote-port-id>1</lldp-remote-port-id>"
+             "</lldp-neighbor-information></lldp-neighbors-information>")
+    ONE = ("<lldp-neighbors-information junos:style='detail'><lldp-neighbor-information><lldp-local-port-id>538"
+           "</lldp-local-port-id><lldp-local-interface>xe-0/1/1</lldp-local-interface><lldp-remote-chassis-id>"
+           "02:00:00:00:00:cc</lldp-remote-chassis-id><lldp-remote-port-id-subtype>Locally assigned"
+           "</lldp-remote-port-id-subtype><lldp-remote-port-id>Port 25</lldp-remote-port-id>"
+           "<lldp-remote-port-description>Uplink</lldp-remote-port-description></lldp-neighbor-information>"
+           "</lldp-neighbors-information>")
+
+    def test_the_port_id_the_brief_list_leaves_out(self):
+        ports = ["ge-0/0/5", "xe-0/1/1"]
+        self.assertEqual(junos.without_port_id(reply(self.BRIEF), ports), [("xe-0/1/1", "02:00:00:00:00:CC")])
+        self.assertEqual(junos.port_ids(reply(self.ONE)), {"02:00:00:00:00:CC": "Port 25"})
+        got = junos.neighbours(reply(self.BRIEF), ports, {("xe-0/1/1", "02:00:00:00:00:CC"): "Port 25"})
+        self.assertEqual([(x["local_port_idx"], x["port_id"], x["port_descr"]) for x in got],
+                         [(2, "Port 25", "Uplink"), (1, "1", "")])
+
+    def test_the_port_id_is_asked_for_once(self):
+        """One RPC for the neighbour without a port ID, none for the other, and none again until PORT_ID_EVERY."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        with mock.patch.dict(os.environ, {"JUNOS_HOST": "192.0.2.9", "JUNOS_USER": "u", "JUNOS_PW": "p",
+                                          "JUNOS_PORTS": "ge-0/0/5,xe-0/1/1"}):
+            b = junos.JunosBackend(tmp.name)
+        sent = []
+        answers = {"get-software": reply("<product-model>ex2300-c-12p</product-model>"),
+                   "get-interface": reply(self.INTERFACES), "get-lldp-neighbors": reply(self.BRIEF),
+                   "get-lldp-interface-neighbors": reply(self.ONE)}
+        b._session = lambda: FakeSession(answers, sent)
+
+        def asked():
+            return [s for s in sent if "get-lldp-interface-neighbors" in s]
+        self.assertEqual([x["port_id"] for x in b.read_state()[2]], ["Port 25", "1"])
+        self.assertEqual(asked(), ["<get-lldp-interface-neighbors><interface-device>xe-0/1/1</interface-device>"
+                                   "</get-lldp-interface-neighbors>"])
+        b.read_state()
+        self.assertEqual(len(asked()), 1)
+        with mock.patch.object(junos.time, "monotonic", return_value=junos.time.monotonic() + junos.PORT_ID_EVERY + 1):
+            answers["get-lldp-interface-neighbors"] = junos.RpcError("syntax error")
+            self.assertEqual(b.read_state()[2][0]["port_id"], "Uplink")
+            b.read_state()
+        self.assertEqual(len(asked()), 2)
+
     def test_uptime_of_a_member(self):
         up = ('<multi-routing-engine-results><multi-routing-engine-item><system-uptime-information>'
               '<system-booted-time><time-length junos:seconds="133">00:02:13</time-length></system-booted-time>'

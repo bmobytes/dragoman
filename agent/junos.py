@@ -38,6 +38,7 @@ MARGIN = 15                       # seconds before Junos undoes a commit in whic
 UNDO_TIME = 120                   # seconds Junos may take to undo it (a vQFX took one minute longer than asked)
 AF_MOST = 15.4      # watts an 802.3af port gives at most
 READ_EVERY = 30                   # seconds: a small EX answers these reads slowly
+PORT_ID_EVERY = 600               # seconds before a neighbour's port ID is asked for again
 # Switches whose Junos has the older, non-ELS command line (port-mode, ethernet-switching-options).
 OLD = re.compile(r"ex(2200|3200|3300|4200|4500|4550|6210|82\d\d)", re.I)
 # A trunk needs a VLAN. A port UniFi blocks from every network is a trunk of this one alone, which nothing else uses.
@@ -351,16 +352,36 @@ def power(ports, interfaces, controller):
     return found, caps, int(sum(watts(text(c, "controller-maxpower")) for c in controller.iter("controller-information")))
 
 
-def neighbours(root, ports):
-    out = []
+def lldp_entries(root, ports):
+    """(interface, chassis ID in upper case, entry) of each LLDP neighbour on one of the ports."""
     for n in root.iter("lldp-neighbor-information"):
         name = bare(n, "lldp-local-port-id") or bare(n, "lldp-local-interface")
         mac = text(n, "lldp-remote-chassis-id")
         if name in ports and re.fullmatch(r"[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}", mac):
-            idx = ports.index(name) + 1
-            out.append({"chassis_id": mac.upper(), "is_wired": True, "local_port_idx": idx,
-                        "local_port_name": f"Port {idx}", "port_id": either(n, "lldp-remote-port-id", "lldp-remote-port-description"),
-                        "port_descr": text(n, "lldp-remote-port-description")})
+            yield name, mac.upper(), n
+
+
+def without_port_id(root, ports):
+    """(interface, chassis ID) of the neighbours the brief list gives no port ID for. It leaves the ID out when the
+    neighbour also sends a port description; get-lldp-interface-neighbors has both."""
+    return [(name, mac) for name, mac, n in lldp_entries(root, ports) if not text(n, "lldp-remote-port-id")]
+
+
+def port_ids(detail):
+    """{chassis ID: port ID} of the neighbours in a get-lldp-interface-neighbors answer."""
+    return {text(n, "lldp-remote-chassis-id").upper(): text(n, "lldp-remote-port-id")
+            for n in detail.iter("lldp-neighbor-information")}
+
+
+def neighbours(root, ports, known=None):
+    """The LLDP table; `known` {(interface, chassis ID): port ID} fills in the port IDs the brief list leaves out."""
+    out = []
+    for name, mac, n in lldp_entries(root, ports):
+        idx = ports.index(name) + 1
+        out.append({"chassis_id": mac, "is_wired": True, "local_port_idx": idx, "local_port_name": f"Port {idx}",
+                    "port_id": text(n, "lldp-remote-port-id") or (known or {}).get((name, mac))
+                    or text(n, "lldp-remote-port-description"),
+                    "port_descr": text(n, "lldp-remote-port-description")})
     return out
 
 
@@ -464,6 +485,7 @@ class JunosBackend(PolledBackend):
         self.allow_reboot = os.environ.get("JUNOS_ALLOW_REBOOT", "0") == "1"
         self._model = self._root = None
         self._vlans = {"default": 1}
+        self._port_ids = {}   # {(interface, chassis ID): (the neighbour's port ID, when it was asked for)}
         self._pending = 0   # until then an unconfirmed commit may still be waiting for Junos to undo it
         self._pending_file = os.path.join(state_dir, "junos-pending.json")   # the same over a restart, by the wall clock
         try:
@@ -505,7 +527,27 @@ class JunosBackend(PolledBackend):
                         raise
                     log.debug("junos: %s: %s", key, exc)
                     out[key] = ET.Element("nothing")
+            if "lldp" in out:
+                out["port-ids"] = await self._ask_port_ids(s, out["lldp"])
         return out
+
+    async def _ask_port_ids(self, s, lldp):
+        """{(interface, chassis ID): port ID} for the neighbours the brief list gives none for: one RPC for each, on
+        its interface, when it first shows and then every PORT_ID_EVERY seconds."""
+        now, kept = time.monotonic(), {}
+        for name, mac in without_port_id(lldp, self.ports):
+            found, at = self._port_ids.get((name, mac), (None, 0))
+            if found is None or now - at > PORT_ID_EVERY:
+                try:
+                    found = port_ids(await s.rpc("<get-lldp-interface-neighbors><interface-device>"
+                                                 f"{escape(name)}</interface-device></get-lldp-interface-neighbors>")).get(mac, "")
+                except RpcError as exc:
+                    log.debug("junos: LLDP neighbours of %s: %s", name, exc)
+                    found = ""
+                at = now
+            kept[(name, mac)] = found, at
+        self._port_ids = kept
+        return {k: found for k, (found, _) in kept.items() if found}
 
     def front_ports(self):
         """The ports there are (frontports.py)."""
@@ -522,7 +564,7 @@ class JunosBackend(PolledBackend):
         sys, env = system(a["uptime"], a["engine"])
         self.chassis = own_chassis(a["local"]) or self.chassis
         return rows(self.ports, a["interfaces"], a["macs"], a["stp"], self._vlans, a["lacp"]), sys, \
-            neighbours(a["lldp"], self.ports), env
+            neighbours(a["lldp"], self.ports, a.get("port-ids")), env
 
     def read_config(self):
         self._root = self._run(self._get({"config": CONFIG}))["config"]
