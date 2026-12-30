@@ -362,6 +362,32 @@ ge-0/0/0
                           (10000, False, "backup", "discarding", 2000, 2)])
         self.assertEqual([(m["mac"], m["vlan"]) for m in a["mac_table"]], [("02:00:00:00:00:ab", 1)])
 
+    LOCAL = ("<lldp-local-info><lldp-local-chassis-id>02:00:00:00:00:01</lldp-local-chassis-id><lldp-local-system-name>sw"
+             "</lldp-local-system-name><lldp-local-interface-info><lldp-local-interface-name>ge-0/0/0</lldp-local-interface-name>"
+             "<lldp-local-interface-id>514</lldp-local-interface-id></lldp-local-interface-info></lldp-local-info>")
+
+    def test_its_own_chassis_id(self):
+        """The chassis ID in its own LLDP frames, as two EX2300-C-12P on 18.2R3 and 20.4R3 answered get-lldp-local-info.
+        Their neighbours report the switch by it, so it goes out as service_mac; kept when a reading lacks it."""
+        self.assertEqual(junos.own_chassis(reply(self.LOCAL)), "02:00:00:00:00:01")
+        self.assertIsNone(junos.own_chassis(reply("<lldp-local-info><lldp-local-chassis-id>sw</lldp-local-chassis-id>"
+                                                  "</lldp-local-info>")))
+        self.assertIsNone(junos.own_chassis(junos.ET.Element("nothing")))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        with mock.patch.dict(os.environ, {"JUNOS_HOST": "192.0.2.9", "JUNOS_USER": "u", "JUNOS_PW": "p",
+                                          "JUNOS_PORTS": "ge-0/0/0"}):
+            b = junos.JunosBackend(tmp.name)
+        answers = {"get-software": reply("<product-model>ex2300-c-12p</product-model>"),
+                   "get-interface": reply(self.INTERFACES), "get-lldp-local": reply(self.LOCAL)}
+        b._session = lambda: FakeSession(answers, [])
+        self.assertIsNone(b.chassis)
+        b.read_state()
+        self.assertEqual(b.chassis, "02:00:00:00:00:01")
+        answers["get-lldp-local"] = junos.RpcError("LLDP is not running")
+        b.read_state()
+        self.assertEqual(b.chassis, "02:00:00:00:00:01")
+
     def test_a_neighbour_with_only_a_port_description(self):
         n = ("<lldp-neighbor-information><lldp-local-port-id>xe-0/0/1</lldp-local-port-id><lldp-remote-chassis-id>"
              "02:00:00:00:00:cc</lldp-remote-chassis-id><lldp-remote-port-description>Camera</lldp-remote-port-description>"

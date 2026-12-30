@@ -47,7 +47,7 @@ your UniFi gear.
 | **Linux bridge** with physical Ethernet ports and LLDP | Starting point | No | A Firewalla Gold SE firewall in transparent bridge mode | [linuxbridge](docs/linuxbridge.md) |
 | **Cisco Catalyst 3650** | Starting point | Starting point | No report yet; same software as the 3850 | [cisco](docs/cisco.md#catalyst-3650) |
 | **Cisco SG350**, 350 and 550 series | Starting point | Starting point | No report yet; simulated only | [sg350](docs/sg350.md) |
-| **Juniper** EX and QFX (ELS) | Starting point | Starting point | No report yet; a virtual switch only | [junos](docs/junos.md) |
+| **Juniper** EX and QFX (ELS) | Starting point | Starting point | Two EX2300-C-12P, read in dry run; changes on a virtual switch only | [junos](docs/junos.md) |
 | **OpenWrt**, other switches | Starting point | Starting point | No report yet; a virtual machine only | [switch](docs/switch.md#using-it-on-another-switch) |
 
 "No report yet" does not mean that nobody has tried it: others run dragoman without telling us. If yours works, or doesn't,

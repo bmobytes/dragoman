@@ -46,6 +46,7 @@ STATE = {
     "interfaces": "<get-interface-information><extensive/></get-interface-information>",
     "macs": "<get-ethernet-switching-table-information/>",
     "lldp": "<get-lldp-neighbors-information/>",
+    "local": "<get-lldp-local-info/>",
     "stp": "<get-stp-interface-information/>",
     "uptime": "<get-system-uptime-information/>",
     "engine": "<get-route-engine-information/>",
@@ -303,6 +304,12 @@ def neighbours(root, ports):
     return out
 
 
+def own_chassis(local):
+    """The chassis ID the switch sends in its own LLDP frames, lower case: None if it is not a MAC, or LLDP is off."""
+    mac = text(local, ".//lldp-local-chassis-id").lower()
+    return mac if re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", mac) else None
+
+
 def system(uptime, engine):
     """(system(), environment()) as far as Junos reports them; a virtual one reports only its uptime."""
     out, env = {}, {}
@@ -438,6 +445,7 @@ class JunosBackend(PolledBackend):
     def read_state(self):
         a = self._run(self._get(STATE))
         sys, env = system(a["uptime"], a["engine"])
+        self.chassis = own_chassis(a["local"]) or self.chassis
         return rows(self.ports, a["interfaces"], a["macs"], a["stp"], self._vlans), sys, \
             neighbours(a["lldp"], self.ports), env
 

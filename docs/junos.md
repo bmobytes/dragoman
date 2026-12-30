@@ -1,9 +1,9 @@
 # Juniper backend
 
-> **A starting point, tested on a virtual Juniper only.** Reading and configuring ran against a vQFX (Junos 19.4R1) with
-> working ports, the configuration side also through a UniFi Network 10.6.109 lab controller. No physical Juniper has run
-> it, and field names may differ on other models and releases. Start in dry run, on a switch whose loss you can afford and
-> that you can reach over its console, and report what you see.
+> **A starting point, configured on a virtual Juniper only.** Reading and configuring ran against a vQFX (Junos 19.4R1) with
+> working ports, the configuration side also through a UniFi Network 10.6.109 lab controller. Reading has also run, in dry run,
+> on two physical EX2300-C-12P (below). Field names may differ on other models and releases. Start in dry run, on a switch whose
+> loss you can afford and that you can reach over its console, and report what you see.
 
 `DEVICE_BACKEND=junos` puts a Juniper EX or QFX behind the controller, over NETCONF. It needs the ELS command line
 (`interface-mode`, `vlans` with `family ethernet-switching`): EX2300, EX3400, EX4300, EX4400, EX4600, QFX5100 and later.
@@ -86,6 +86,13 @@ not commit by hand either in that time. A change Junos refuses is discarded and 
 Once a minute the committed configuration is compared with the controller's. A difference made by hand is logged and put
 back, at most every ten minutes.
 
+## Neighbours
+
+The UniFi switches next to a Juniper know it by the chassis ID in its own LLDP frames, not by `DEVICE_MAC`. The agent reads that
+MAC (`get-lldp-local-info`, `show lldp local-information`) and reports it as `service_mac`, so the controller draws the switch
+once, on its parent's port. Without it the switch was drawn under the right parent but on no port. It needs LLDP on the switch;
+a view-only login may read it.
+
 ## Identity pinning
 
 The switch's SSH host key is pinned on the first connection, and a different one is refused before the password is sent.
@@ -101,6 +108,10 @@ management address, undone by Junos without help.
 On its live ports, by running this backend without a controller: link, speed, counters, a learned client, LLDP neighbours,
 and spanning tree blocking one side of a loop; BPDU guard set, reported on that loop, and removed; Reset Stats; Restart.
 
-Not proven: anything on a physical switch; that BPDU guard cuts the link (the vQFX reported the error and left the port up);
-half duplex, copper ports, and Junos releases other than 19.4. Versions up to 0.12.0 showed no spanning-tree role or state on
+On two physical EX2300-C-12P, Junos 18.2R3-S2.9 and 20.4R3-S2.6, in dry run (`JUNOS_APPLY=0`) with a view-only login, through
+UniFi Network 11.2.51, each behind a UniFi switch: adoption; reading the ports (copper and SFP+), clients and LLDP neighbours;
+seeding the controller from the switch; and the switch drawn on its parent's port once `service_mac` was sent.
+
+Not proven: any change on a physical switch; that BPDU guard cuts the link (the vQFX reported the error and left the port up);
+half duplex, and changes on copper ports or on Junos releases other than 19.4. Versions up to 0.12.0 showed no spanning-tree role or state on
 any port, because this Junos names those fields differently.
