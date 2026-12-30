@@ -53,6 +53,7 @@ STATE = {
     "lldp": "<get-lldp-neighbors-information/>",
     "local": "<get-lldp-local-info/>",
     "stp": "<get-stp-interface-information/>",
+    "bridge": "<get-stp-bridge-information/>",
     "uptime": "<get-system-uptime-information/>",
     "engine": "<get-route-engine-information/>",
     "lacp": "<get-lacp-interface-information/>",
@@ -391,6 +392,23 @@ def own_chassis(local):
     return mac if re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", mac) else None
 
 
+def stp_root(bridge):
+    """The spanning tree's root and the switch's own priority, from get-stp-bridge-information. The agent's MAC stays
+    the root while the switch is it: the bridge MAC is not the one the controller knows. Without spanning tree there is
+    nothing to say."""
+    b = next(bridge.iter("cist-bridge-parameters"), None)
+    if b is None:
+        return {}
+    out, mac = {}, re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
+    priority = number(b, "this-bridge/bridge-priority")
+    if priority is not None:
+        out["stp_priority"] = priority
+    own, root = (text(b, f"{k}/bridge-mac").lower() for k in ("this-bridge", "root-bridge"))
+    if mac.fullmatch(root) and root != own:
+        out["root_switch"] = root
+    return out
+
+
 def system(uptime, engine):
     """(system(), environment()) as far as Junos reports them; a virtual one reports only its uptime."""
     out, env = {}, {}
@@ -563,6 +581,7 @@ class JunosBackend(PolledBackend):
         if self.poe:
             self._poe, self._caps, self._budget = power(self.ports, a["poe"], a["poe-controller"])
         sys, env = system(a["uptime"], a["engine"])
+        env.update(stp_root(a["bridge"]))
         self.chassis = own_chassis(a["local"]) or self.chassis
         return rows(self.ports, a["interfaces"], a["macs"], a["stp"], self._vlans, a["lacp"]), sys, \
             neighbours(a["lldp"], self.ports, a.get("port-ids")), env

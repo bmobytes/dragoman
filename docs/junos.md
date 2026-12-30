@@ -113,6 +113,11 @@ MAC (`get-lldp-local-info`, `show lldp local-information`) and reports it as `se
 once, on its parent's port. Without it the switch was drawn under the right parent but on no port. It needs LLDP on the switch;
 a view-only login may read it.
 
+The spanning tree's root and the switch's own bridge priority are read with `get-stp-bridge-information` (`show spanning-tree
+bridge`). The controller then shows the real root, and a Juniper only when it is the root, with the agent's MAC. Before, every
+Juniper showed as a root at priority 32768, whatever its tree said. Without spanning tree nothing is reported; a view-only login
+may read it.
+
 The brief neighbour list (`get-lldp-neighbors-information`, `show lldp neighbors`) has no port ID for a neighbour that also
 sends a port description, so a UniFi neighbour showed its port's name instead of `Port 25`. For those neighbours the agent
 asks that interface (`get-lldp-interface-neighbors`, `show lldp neighbors interface`): one RPC for the interface, however many

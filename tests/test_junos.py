@@ -463,6 +463,37 @@ ge-0/0/0
         b.read_state()
         self.assertEqual(b.chassis, "02:00:00:00:00:01")
 
+    @staticmethod
+    def bridge(root_priority, root_mac, own_mac, root_port="<root-cost>2000</root-cost><root-port>xe-0/1/1</root-port>"):
+        return ('<stp-bridge xmlns="http://xml.juniper.net/junos/20.4R0/junos-l2cp"><routing-instance-name>GLOBAL'
+                "</routing-instance-name><context-id>0</context-id><protocol>RSTP</protocol><cist-bridge-parameters>"
+                f"<root-bridge><bridge-priority>{root_priority}</bridge-priority><bridge-mac>{root_mac}</bridge-mac>"
+                f"</root-bridge>{root_port}<hello-time-learned>2</hello-time-learned><this-bridge><bridge-priority>32768"
+                f"</bridge-priority><bridge-mac>{own_mac}</bridge-mac></this-bridge><extended-system-id>0"
+                "</extended-system-id></cist-bridge-parameters></stp-bridge>")
+
+    def test_the_spanning_trees_root(self):
+        """The root and the switch's own priority, as two EX2300-C-12P on 18.2R3 and 20.4R3 answered
+        get-stp-bridge-information (same fields on both). Without them every Juniper showed as a root in UniFi."""
+        self.assertEqual(junos.stp_root(reply(self.bridge(0, "02:00:00:00:00:1E", "02:00:00:00:00:01"))),
+                         {"stp_priority": 32768, "root_switch": "02:00:00:00:00:1e"})
+        self.assertEqual(junos.stp_root(reply(self.bridge(32768, "02:00:00:00:00:01", "02:00:00:00:00:01", ""))),
+                         {"stp_priority": 32768})   # the agent's own MAC stays
+        self.assertEqual(junos.stp_root(junos.ET.Element("nothing")), {})   # spanning tree off
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        with mock.patch.dict(os.environ, {"JUNOS_HOST": "192.0.2.9", "JUNOS_USER": "u", "JUNOS_PW": "p",
+                                          "JUNOS_PORTS": "ge-0/0/0"}):
+            b = junos.JunosBackend(tmp.name)
+        answers = {"get-software": reply("<product-model>ex2300-c-12p</product-model>"),
+                   "get-interface": reply(self.INTERFACES),
+                   "get-stp-bridge": reply(self.bridge(0, "02:00:00:00:00:1e", "02:00:00:00:00:01"))}
+        b._session = lambda: FakeSession(answers, [])
+        env = b.read_state()[3]
+        self.assertEqual((env["root_switch"], env["stp_priority"]), ("02:00:00:00:00:1e", 32768))
+        answers["get-stp-bridge"] = junos.RpcError("spanning tree is not running")
+        self.assertNotIn("root_switch", b.read_state()[3])
+
     def test_a_neighbour_with_only_a_port_description(self):
         n = ("<lldp-neighbor-information><lldp-local-port-id>xe-0/0/1</lldp-local-port-id><lldp-remote-chassis-id>"
              "02:00:00:00:00:cc</lldp-remote-chassis-id><lldp-remote-port-description>Camera</lldp-remote-port-description>"
