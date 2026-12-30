@@ -514,9 +514,14 @@ ge-0/0/0
         self.assertEqual(len(asked()), 1)
         with mock.patch.object(junos.time, "monotonic", return_value=junos.time.monotonic() + junos.PORT_ID_EVERY + 1):
             answers["get-lldp-interface-neighbors"] = junos.RpcError("syntax error")
-            self.assertEqual(b.read_state()[2][0]["port_id"], "Uplink")
+            self.assertEqual(b.read_state()[2][0]["port_id"], "Port 25")   # a failed read keeps the ID it had
             b.read_state()
         self.assertEqual(len(asked()), 2)
+        more = "".join(f"<lldp-neighbor-information><lldp-local-port-id>xe-0/1/1</lldp-local-port-id><lldp-remote-chassis-id>"
+                       f"02:00:00:00:01:{i:02x}</lldp-remote-chassis-id></lldp-neighbor-information>" for i in range(50))
+        answers["get-lldp-neighbors"] = reply(f"<lldp-neighbors-information>{more}</lldp-neighbors-information>")
+        b.read_state()
+        self.assertEqual(len(asked()), 3)   # one RPC for the interface, not one for each neighbour
 
     def test_uptime_of_a_member(self):
         up = ('<multi-routing-engine-results><multi-routing-engine-item><system-uptime-information>'

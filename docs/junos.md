@@ -115,8 +115,9 @@ a view-only login may read it.
 
 The brief neighbour list (`get-lldp-neighbors-information`, `show lldp neighbors`) has no port ID for a neighbour that also
 sends a port description, so a UniFi neighbour showed its port's name instead of `Port 25`. For those neighbours the agent
-asks that interface (`get-lldp-interface-neighbors`, `show lldp neighbors interface`): one RPC for each when it first shows,
-then every ten minutes. Neighbours that the brief list gives a port ID for cost nothing more.
+asks that interface (`get-lldp-interface-neighbors`, `show lldp neighbors interface`): one RPC for the interface, however many
+neighbours it has, when one first shows and then every ten minutes. If that fails, the port ID it had stays. Neighbours that
+the brief list gives a port ID for cost nothing more.
 
 ## Identity pinning
 

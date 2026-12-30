@@ -532,19 +532,20 @@ class JunosBackend(PolledBackend):
         return out
 
     async def _ask_port_ids(self, s, lldp):
-        """{(interface, chassis ID): port ID} for the neighbours the brief list gives none for: one RPC for each, on
-        its interface, when it first shows and then every PORT_ID_EVERY seconds."""
-        now, kept = time.monotonic(), {}
+        """{(interface, chassis ID): port ID} for the neighbours the brief list gives none for. One RPC for an interface,
+        whatever the number of neighbours on it, when one first shows and then every PORT_ID_EVERY seconds."""
+        now, kept, answers = time.monotonic(), {}, {}
         for name, mac in without_port_id(lldp, self.ports):
             found, at = self._port_ids.get((name, mac), (None, 0))
             if found is None or now - at > PORT_ID_EVERY:
-                try:
-                    found = port_ids(await s.rpc("<get-lldp-interface-neighbors><interface-device>"
-                                                 f"{escape(name)}</interface-device></get-lldp-interface-neighbors>")).get(mac, "")
-                except RpcError as exc:
-                    log.debug("junos: LLDP neighbours of %s: %s", name, exc)
-                    found = ""
-                at = now
+                if name not in answers:
+                    try:
+                        answers[name] = port_ids(await s.rpc("<get-lldp-interface-neighbors><interface-device>"
+                                                             f"{escape(name)}</interface-device></get-lldp-interface-neighbors>"))
+                    except RpcError as exc:
+                        log.debug("junos: LLDP neighbours of %s: %s", name, exc)
+                        answers[name] = {}
+                found, at = answers[name].get(mac) or found or "", now   # a failed read keeps the ID it had
             kept[(name, mac)] = found, at
         self._port_ids = kept
         return {k: found for k, (found, _) in kept.items() if found}
